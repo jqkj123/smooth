@@ -60,11 +60,19 @@ fn chinese_day(text: &str, today: Date) -> (Date, &str) {
     (today, text)
 }
 
+fn ascii_digit(c: char) -> char {
+    match c {
+        '０'..='９' => (b'0' + (c as u32 - '０' as u32) as u8) as char,
+        _ => c,
+    }
+}
+
 fn chinese_time(text: &str) -> Option<(i64, &str)> {
     let (period, body) = ["凌晨", "早上", "上午", "中午", "下午", "晚上"].into_iter().find_map(|p| text.strip_prefix(p).map(|s| (p, s.trim_start()))).unwrap_or(("", text));
     let pos = body.find(['点', '时', ':', '：'])?;
-    let hour = &body[..pos];
-    let mut h = match hour {
+    let raw_hour = &body[..pos];
+    let hour: String = raw_hour.chars().map(ascii_digit).collect();
+    let mut h = match hour.as_str() {
         "两" => 2,
         "十一" => 11,
         "十二" => 12,
@@ -74,17 +82,19 @@ fn chinese_time(text: &str) -> Option<(i64, &str)> {
     };
     let sep = body[pos..].chars().next()?;
     let rest = &body[pos + sep.len_utf8()..];
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let after_digits = rest.trim_start_matches(|c| ascii_digit(c).is_ascii_digit());
+    let raw_digits = &rest[..rest.len() - after_digits.len()];
+    let digits: String = raw_digits.chars().map(ascii_digit).collect();
     let (m, tail) = match sep {
-        ':' | '：' if digits == 2 => (rest[..2].parse::<i64>().ok()?, &rest[2..]),
+        ':' | '：' if digits.len() == 2 => (digits.parse::<i64>().ok()?, after_digits),
         ':' | '：' => return None,
         _ if rest.starts_with('半') => (30, rest.strip_prefix('半')?),
-        _ if digits == 0 => (0, rest),
-        _ if digits <= 2 => (rest[..digits].parse().ok()?, rest[digits..].strip_prefix('分')?),
+        _ if digits.is_empty() => (0, rest),
+        _ if digits.len() <= 2 => (digits.parse().ok()?, after_digits.strip_prefix('分')?),
         _ => return None,
     };
     // Leave ordinary space-separated times (including "3:00 pm") to the existing parser.
-    if sep == ':' && period.is_empty() && tail.starts_with(|c: char| c.is_ascii()) {
+    if sep == ':' && raw_hour.is_ascii() && raw_digits.is_ascii() && period.is_empty() && tail.starts_with(|c: char| c.is_ascii()) {
         return None;
     }
     if !(0..24).contains(&h) || m >= 60 {
@@ -155,7 +165,16 @@ fn drop_joiner(words: &mut Vec<&str>) {
 
 /// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
-    let t = text.trim().to_lowercase();
+    let t: String = text
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            '：' => ':',
+            '．' => '.',
+            c => ascii_digit(c),
+        })
+        .collect();
     if let Ok(m) = t.parse::<i64>() {
         return (1..=1440).contains(&m).then(|| m * 60);
     }
@@ -227,6 +246,9 @@ mod tests {
         assert_eq!(p("星期日早上8点15分跑步"), Some(("跑步".into(), t.add(3), Some(495))));
         assert_eq!(p("后天买牛奶"), Some(("买牛奶".into(), t.add(2), None)));
         assert_eq!(p("13:00午餐"), Some(("午餐".into(), t, Some(780))));
+        assert_eq!(p("明天１５：３０参加Ａ组复盘"), Some(("参加Ａ组复盘".into(), t.add(1), Some(930))));
+        assert_eq!(p("明天 １５:３０ 开会"), Some(("开会".into(), t.add(1), Some(930))));
+        assert_eq!(p("明天下午３点１５分开会"), Some(("开会".into(), t.add(1), Some(915))));
         assert_eq!(p("买2张车票"), Some(("买2张车票".into(), t, None)));
         assert_eq!(p("25:61开会"), Some(("25:61开会".into(), t, None)));
         assert_eq!(p("明天15点"), None);
@@ -235,6 +257,9 @@ mod tests {
     fn durations() {
         assert_eq!(duration("1小时30分20秒"), Some(5420));
         assert_eq!(duration("25 分钟"), Some(1500));
+        assert_eq!(duration("１小时３０分"), Some(5400));
+        assert_eq!(duration("１：３０"), Some(90));
+        assert_eq!(duration("１．５小时"), Some(5400));
         assert_eq!(duration("25小时"), None);
         for (s, v) in [
             ("25", 1500),

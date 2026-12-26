@@ -197,6 +197,7 @@ mod tests {
         assert_eq!(first("2+2*3"), "8");
         assert_eq!(first("timer 10"), "Timer 10m");
         assert!(matches!(results(&st, "计时10分钟")[0].act, Act::Timer(600)));
+        assert!(matches!(results(&st, "计时１０分钟")[0].act, Act::Timer(600)));
         assert!(matches!(results(&st, "倒计时 1小时30分")[0].act, Act::Timer(5400)));
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
